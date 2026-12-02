@@ -1,0 +1,43 @@
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.claude/
+*.swp
+*.swo
+*~
+
+# Secrets and machine-specific configuration
+.env
+.env.*
+!.env.example
+*.local.php
+*.local.json
+*.pem
+*.key
+credentials*.json
+
+# Runtime state and private test data
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sql
+*.log
+sess_*
+/tmp/
+/cache/
+/sessions/
+/tests/tmp/
+/tests/fixtures/private/
+.phpunit.cache/
+.phpunit.result.cache
+
+# Dependencies, archives and raw screenshot captures
+/vendor/
+/node_modules/
+/dist/
+*.zip
+/.screenshots/
+*.raw.png

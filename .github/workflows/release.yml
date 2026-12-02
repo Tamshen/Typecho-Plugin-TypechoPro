@@ -1,0 +1,162 @@
+name: CI and release
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: typecho/typecho
+          ref: e9f23304bf20c0c355ef1df9634d42148cbc53b5 # v1.3.0
+          path: .ci/typecho
+          persist-credentials: false
+      - name: Ensure PHP ZIP is available
+        run: |
+          if ! php -r 'exit(class_exists("ZipArchive") ? 0 : 1);'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y php-cli php-zip
+          fi
+          php -r 'exit(class_exists("ZipArchive") ? 0 : 1);'
+      - name: Read the release version
+        id: version
+        run: |
+          version=$(php -r '
+            $source = file_get_contents($argv[1]);
+            if (!preg_match("/^\h*\*\h+@version\h+((?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2})\h*$/m", $source, $match)) exit(1);
+            echo $match[1];
+          ' Plugin.php)
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Check PHP and JavaScript syntax
+        run: |
+          find . -path './.ci' -prune -o -name '*.php' -type f -print0 | xargs -0 -n1 php -l
+          node --check code/toolbar.js
+          node --check code/update-admin.js
+      - name: Build and verify the plugin ZIP and manifest
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          zip="dist/Toolbar-$VERSION.zip"
+          git archive --format=zip --prefix=Toolbar/ --output="$zip" HEAD -- \
+            Plugin.php README.md code/toolbar.css code/toolbar.js code/update.php code/update-admin.php code/update-admin.js
+          php code/release-manifest.php "$zip" > dist/update.json
+          php code/tests/update.php .ci/typecho "$zip"
+      - name: Upload the verified release files
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-files
+          path: |
+            dist/Toolbar-${{ steps.version.outputs.version }}.zip
+            dist/update.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-files
+      - name: Publish a new stable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$ ]]
+          tag="v$VERSION"
+          zip="Toolbar-$VERSION.zip"
+          marker="<!-- release-action:$GITHUB_SHA -->"
+
+          # This job does not check out or execute repository code with write permissions.
+          current_main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+          test "$current_main" = "$GITHUB_SHA" || {
+            printf 'This run is no longer at the tip of main. Skipping.\n'; exit 0;
+          }
+          if gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,body > release-info.json; then
+            if jq -e '.isDraft | not' release-info.json > /dev/null; then
+              printf '%s is already published; bump @version to publish another release.\n' "$tag"
+              exit 0
+            fi
+            jq -e --arg sha "$GITHUB_SHA" --arg marker "$marker" \
+              '.targetCommitish == $sha and (.isPrerelease | not) and (.body | contains($marker))' release-info.json > /dev/null || {
+                printf 'Refusing to change a draft that was not created for this commit.\n' >&2; exit 1;
+              }
+          fi
+          if latest=$(gh release view --json tagName --jq '.tagName'); then
+            if [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$tag" != "$latest" ]] \
+              && [[ "$(printf '%s\n' "$tag" "$latest" | sort -V | tail -n 1)" != "$tag" ]]; then
+              printf '%s is older than the latest release %s; refusing to publish.\n' "$tag" "$latest" >&2
+              exit 1
+            fi
+          fi
+
+          tag_ref=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
+            --jq ".[] | select(.ref == \"refs/tags/$tag\") | [.object.type, .object.sha] | @tsv")
+          if [[ -n "$tag_ref" ]]; then
+            read -r kind tag_sha <<< "$tag_ref"
+            if [[ "$kind" == tag ]]; then
+              read -r kind tag_sha < <(gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq '[.object.type, .object.sha] | @tsv')
+            fi
+            test "$kind" = commit && test "$tag_sha" = "$GITHUB_SHA" || {
+              printf 'Existing tag points to another commit; use a new version.\n' >&2; exit 1;
+            }
+          fi
+
+          zip_hash=$(sha256sum "$zip" | cut -d ' ' -f 1)
+          manifest_hash=$(sha256sum update.json | cut -d ' ' -f 1)
+          jq -e --arg version "$VERSION" --arg file "$zip" --arg hash "$zip_hash" \
+            '.version == $version and .file == $file and .sha256 == $hash' update.json > /dev/null
+
+          if [[ ! -s release-info.json ]]; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Toolbar $tag" \
+              --generate-notes --notes "$marker"
+          fi
+          # Resume incomplete uploads without overwriting any existing asset.
+          gh release view "$tag" --json isDraft,assets > release-assets.json
+          jq -e '.isDraft' release-assets.json > /dev/null
+          for file in "$zip" update.json; do
+            hash=$(sha256sum "$file" | cut -d ' ' -f 1)
+            if jq -e --arg file "$file" 'any(.assets[]; .name == $file)' release-assets.json > /dev/null; then
+              jq -e --arg file "$file" --arg hash "sha256:$hash" \
+                'any(.assets[]; .name == $file and .state == "uploaded" and .digest == $hash)' release-assets.json > /dev/null
+            else
+              gh release upload "$tag" "$file"
+            fi
+          done
+          gh release view "$tag" --json isDraft,assets | jq -e \
+            --arg zip "$zip" --arg zip_hash "sha256:$zip_hash" --arg manifest_hash "sha256:$manifest_hash" '
+              .isDraft and (.assets | length == 2)
+              and any(.assets[]; .name == $zip and .state == "uploaded" and .digest == $zip_hash)
+              and any(.assets[]; .name == "update.json" and .state == "uploaded" and .digest == $manifest_hash)
+            ' > /dev/null
+          current_main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+          test "$current_main" = "$GITHUB_SHA" || {
+            printf 'main changed during upload. This release remains a draft.\n'; exit 0;
+          }
+          gh release edit "$tag" --draft=false --latest
