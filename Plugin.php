@@ -25,13 +25,13 @@ require_once __DIR__ . '/code/settings.php';
  *
  * @package TypechoPro
  * @author Dalton
- * @version 1.0.0
+ * @version 1.0.1
  * @link https://github.com/Tamshen/Typecho-Plugin-TypechoPro
  * @since 1.3.0
  */
 final class Plugin implements PluginInterface
 {
-    private const VERSION = '1.0.0';
+    private const VERSION = '1.0.1';
 
     public static function activate()
     {

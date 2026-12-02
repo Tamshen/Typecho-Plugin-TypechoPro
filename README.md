@@ -73,7 +73,9 @@ php usr/plugins/TypechoPro/code/disable.php /absolute/path/to/typecho
 
 ## 在线更新
 
-在设置页的 **版本与更新** 中点击「检查更新」。TypechoPro 通过 GitHub 正式发行直链读取同一标签下的 `update.json`，不调用 GitHub REST API。确认安装后，先验证 ZIP 的 SHA-256，再在网站公开目录之外暂存、解压、备份并替换；下载或解压失败不会改动当前版本。
+在设置页的 **版本与更新** 中点击「检查更新」。TypechoPro 通过 GitHub 正式发行直链读取同一标签下的 `update.json`，不调用 GitHub REST API。更新器只使用 PHP 默认临时目录（Linux 上通常为 `/tmp`），不需要指定插件暂存路径，也不会在站点上级目录创建暂存区。临时目录须位于网站公开目录之外，并与插件安装目录处于同一文件系统。
+
+确认安装后，先验证 ZIP 的 SHA-256，再解压、备份并替换；下载或解压失败不会改动当前版本。旧版备份存放在 PHP 临时目录下的 `.typecho-pro-update-*` 私有目录，可能被系统自动清理。如需长期保留，请及时另存。
 
 Git 工作区、只读目录、独立挂载或缺少可用 PHP ZipArchive 的环境只能检查，不能在线覆盖。发行版缺少校验清单时只能手动安装。
 

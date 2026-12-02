@@ -58,6 +58,7 @@ function pluginUpdatePackage(string $target, string $source, string $version): v
     pluginUpdateAssert($zip->close(), 'Close fixture ZIP');
 }
 
+$work = null;
 try {
     $archive = $base . '/fixture.zip';
     pluginUpdatePackage($archive, $source, '2.0.1');
@@ -103,10 +104,17 @@ try {
     pluginUpdateReject(static fn () => pluginUpdateInstall($root, $release, $fetch), 'Git 工作区');
     rmdir($root . '/.git');
     $candidate = pluginUpdateWorkspace($root, false);
+    pluginUpdateAssert(dirname($candidate) === realpath(sys_get_temp_dir()), 'Use only the PHP default temporary directory');
     pluginUpdateAssert(!file_exists($candidate) && pluginUpdateBlockReason($root) === null && !file_exists($candidate), 'Checking does not create the workspace');
-    $_SERVER['DOCUMENT_ROOT'] = dirname(__TYPECHO_ROOT_DIR__, 99);
-    pluginUpdateReject(static fn () => pluginUpdateInstall($root, $release, $fetch), '私有更新位置');
+    $_SERVER['DOCUMENT_ROOT'] = realpath(sys_get_temp_dir());
+    pluginUpdateReject(static fn () => pluginUpdateInstall($root, $release, $fetch), '位于网站公开目录内');
     $_SERVER['DOCUMENT_ROOT'] = __TYPECHO_ROOT_DIR__;
+    symlink($base, $candidate);
+    try {
+        pluginUpdateReject(static fn () => pluginUpdateInstall($root, $release, $fetch), '私有更新位置');
+    } finally {
+        unlink($candidate);
+    }
     $work = pluginUpdateWorkspace($root);
     pluginUpdateAssert(!pluginUpdateWithin($work, __TYPECHO_ROOT_DIR__), 'Workspace is outside web root');
     mkdir($work . '/install.lock');
@@ -175,5 +183,6 @@ try {
     }
     echo "PASS: release and ticket validation, archive checks, lock, checksum, rollback and installation.\n";
 } finally {
+    if ($work !== null) pluginUpdateRemoveJob($work);
     pluginUpdateRemoveJob($base);
 }

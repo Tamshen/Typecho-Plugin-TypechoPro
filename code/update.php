@@ -239,27 +239,28 @@ function pluginUpdateWorkspace(string $root, bool $create = true): string
     if ($public === false || $document === false || $site === false) {
         throw new RuntimeException('无法确认网站公开目录或插件文件系统。');
     }
-    $name = '.typecho-pro-update-' . substr(hash('sha256', $root), 0, 16);
-    foreach (array_unique([dirname($document), dirname($public), sys_get_temp_dir()]) as $base) {
-        $base = @realpath($base);
-        if ($base === false) continue;
-        $work = $base . DIRECTORY_SEPARATOR . $name;
-        if (pluginUpdateWithin($work, $public) || pluginUpdateWithin($work, $document)) continue;
-        $baseStat = @stat($base);
-        if ($baseStat === false || $baseStat['dev'] !== $site['dev']) continue;
-        if (is_link($work)) continue;
-        if (!file_exists($work)) {
-            if (!is_writable($base)) continue;
-            if (!$create) return $work;
-            @mkdir($work, 0700);
-        }
-        clearstatcache(true, $work);
-        if (is_link($work) || !is_dir($work) || !is_writable($work) || (fileperms($work) & 0077) !== 0) continue;
-        $workStat = @stat($work);
-        if ($workStat !== false && $workStat['dev'] === $site['dev']
-            && (!function_exists('posix_geteuid') || $workStat['uid'] === posix_geteuid())) return $work;
+    $base = @realpath(sys_get_temp_dir());
+    if ($base === false || !is_dir($base)) {
+        throw new RuntimeException('PHP 临时目录不可访问，请手动更新。');
     }
-    throw new RuntimeException('找不到与插件同一文件系统、且位于网站公开目录之外的私有更新位置，请手动更新。');
+    $work = $base . DIRECTORY_SEPARATOR . '.typecho-pro-update-' . substr(hash('sha256', $root), 0, 16);
+    if (pluginUpdateWithin($work, $public) || pluginUpdateWithin($work, $document)) {
+        throw new RuntimeException('PHP 临时目录位于网站公开目录内，不能用作私有更新位置，请手动更新。');
+    }
+    $baseStat = @stat($base);
+    if ($baseStat === false || $baseStat['dev'] !== $site['dev']) {
+        throw new RuntimeException('PHP 临时目录与插件不在同一文件系统，无法安全替换目录，请手动更新。');
+    }
+    if (!is_link($work) && !file_exists($work) && is_writable($base)) {
+        if (!$create) return $work;
+        @mkdir($work, 0700);
+    }
+    clearstatcache(true, $work);
+    $workStat = @lstat($work);
+    if ($workStat !== false && ($workStat['mode'] & 0170077) === 0040000 && is_writable($work)
+        && $workStat['dev'] === $site['dev']
+        && (!function_exists('posix_geteuid') || $workStat['uid'] === posix_geteuid())) return $work;
+    throw new RuntimeException('无法在 PHP 临时目录使用私有更新位置，请检查目录权限或手动更新。');
 }
 
 function pluginUpdateLockPath(string $work): string
