@@ -1,24 +1,32 @@
 <?php
-namespace TypechoPlugin\Toolbar;
+namespace TypechoPlugin\TypechoPro;
 
 use Typecho\Common;
-use Typecho\Plugin as TypechoPlugin;
 use Typecho\Plugin\PluginInterface;
 use Typecho\Request;
+use Typecho\Response;
 use Typecho\Widget\Helper\Form;
-use Widget\Archive;
+use Typecho\Widget\Response as WidgetResponse;
+use Utils\Helper;
+use Widget\Notice;
 use Widget\Options;
-use Widget\User;
+use Widget\Plugins\Edit;
+use TypechoPlugin\TypechoPro\Captcha\{ActionRoutes, Challenge, Module as Captcha};
+use TypechoPlugin\TypechoPro\Toolbar\Module as Toolbar;
 
 if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 
+require_once __DIR__ . '/code/toolbar/Module.php';
+require_once __DIR__ . '/code/captcha/Module.php';
+require_once __DIR__ . '/code/settings.php';
+
 /**
- * 在前台显示管理与编辑入口，沿用 Typecho 原生后台。
+ * 可独立启停的 Typecho 增强功能：前台编辑工具栏与 SVG 验证码。
  *
- * @package Toolbar
+ * @package TypechoPro
  * @author Dalton
  * @version 1.0.0
- * @link https://github.com/Tamshen/typecho-plugin-toolbar
+ * @link https://github.com/Tamshen/Typecho-Plugin-TypechoPro
  * @since 1.3.0
  */
 final class Plugin implements PluginInterface
@@ -27,17 +35,21 @@ final class Plugin implements PluginInterface
 
     public static function activate()
     {
-        $archive = TypechoPlugin::factory('Widget\\Archive');
-        $archive->beforeRender = [self::class, 'pluginBeforeRender'];
-        $archive->header = [self::class, 'pluginHeader'];
-        $archive->footer = [self::class, 'pluginFooter'];
-        return _t('前台编辑工具栏已启用。');
+        $archive = \Typecho\Plugin::factory('Widget\\Archive');
+        $archive->beforeRender = [self::class, 'pluginToolbarBeforeRender'];
+        $archive->header = [self::class, 'pluginArchiveHeader'];
+        $archive->footer = [self::class, 'pluginArchiveFooter'];
+        \Typecho\Plugin::factory('admin/header.php')->header = [self::class, 'pluginLoginHeader'];
+        \Typecho\Plugin::factory('admin/footer.php')->begin = [self::class, 'pluginLoginFooter'];
+        \Typecho\Plugin::factory('Widget\\Feedback')->comment = [self::class, 'pluginVerifyComment'];
+        return _t('TypechoPro 已启用，请到「设置」选择需要的模块。');
     }
 
     public static function deactivate()
     {
-        // Typecho unregisters the archive hooks; there is no plugin state to clean up.
-        return;
+        $actions = Options::alloc()->actionTable;
+        $released = ActionRoutes::pluginRelease($actions);
+        if ($released !== $actions) Helper::setOption('actionTable', $released);
     }
 
     public static function config(Form $form)
@@ -50,114 +62,123 @@ final class Plugin implements PluginInterface
             pluginUpdateHandle(is_string($operation) ? $operation : '');
             return;
         }
-
-        // Typecho only opens the native settings page for plugins with a registered config row.
-        $form->addInput(new Form\Element\Hidden('plugin_toolbar_config', null, '1'));
-        if (defined('__TYPECHO_ADMIN__') && basename($_SERVER['SCRIPT_NAME'] ?? '') === 'options-plugin.php') {
-            require_once __DIR__ . '/code/update-admin.php';
-            pluginUpdatePanel($form, self::pluginAsset('update-admin.js'));
-        }
+        pluginSettingsForm($form, defined('__TYPECHO_ADMIN__') && basename($_SERVER['SCRIPT_NAME'] ?? '') === 'options-plugin.php');
     }
 
     public static function personalConfig(Form $form) {}
 
-    private static function pluginVisible(Archive $archive): bool
+    // Typecho autoloads this public entry before dispatching registered callbacks.
+    public static function pluginToolbarBeforeRender(\Widget\Archive $archive): void
     {
-        if (defined('__TYPECHO_ADMIN__') || $archive->is('feed') || !User::alloc()->hasLogin()) return false;
-        // Older Tamshen builds already render the entire toolbar. Do not inject a second one.
-        return Options::alloc()->theme !== 'tamshen' || !function_exists('tamshenGetAdminToolbar');
+        Toolbar::pluginBeforeRender($archive);
     }
 
-    public static function pluginBeforeRender(Archive $archive): void
+    public static function pluginArchiveHeader(string $header, \Widget\Archive $archive): void
     {
-        // Archive renders its template directly; set the HTTP header before emitting HTML.
-        if (self::pluginVisible($archive) && !headers_sent()) {
-            header('Cache-Control: private, no-store, max-age=0');
+        Toolbar::pluginHeader($header, $archive);
+        Captcha::pluginCommentHeader($header, $archive);
+    }
+
+    public static function pluginArchiveFooter(\Widget\Archive $archive): void
+    {
+        Toolbar::pluginFooter($archive);
+        Captcha::pluginCommentFooter($archive);
+    }
+
+    public static function pluginLoginHeader(string $header): string
+    {
+        return Captcha::pluginHeader($header);
+    }
+
+    public static function pluginLoginFooter(): void
+    {
+        Captcha::pluginFooter();
+    }
+
+    public static function pluginVerifyComment(array $comment, \Widget\Archive $archive): array
+    {
+        return Captcha::pluginVerifyComment($comment, $archive);
+    }
+
+    public static function pluginNormalize(array $raw): array
+    {
+        $choices = static function ($selected, array $allowed): array {
+            if (!is_array($selected)) return [];
+            return array_values(array_filter($allowed, static fn ($choice) => in_array($choice, $selected, true)));
+        };
+        $length = $raw['plugin_captcha_length'] ?? '4';
+        return [
+            'plugin_toolbar' => ($raw['plugin_toolbar'] ?? null) === '1' ? '1' : '0',
+            'plugin_captcha' => ($raw['plugin_captcha'] ?? null) === '1' ? '1' : '0',
+            'plugin_captcha_scenes' => $choices($raw['plugin_captcha_scenes'] ?? ['login'], ['login', 'comment']),
+            'plugin_captcha_types' => $choices($raw['plugin_captcha_types'] ?? ['code'], ['code', 'math']),
+            'plugin_captcha_length' => in_array($length, ['4', '5', '6'], true) ? $length : '4',
+        ];
+    }
+
+    public static function pluginSettings(): array
+    {
+        try {
+            return self::pluginNormalize(Options::alloc()->plugin('TypechoPro')->toArray());
+        } catch (\Typecho\Plugin\Exception $error) {
+            return self::pluginNormalize([]);
         }
     }
 
-    private static function pluginEscape(string $value): string
+    public static function pluginAsset(string $file): string
     {
-        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return htmlspecialchars(Common::url('TypechoPro/code/' . $file, Options::alloc()->pluginUrl)
+            . '?v=' . self::VERSION, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
-    private static function pluginAsset(string $name): string
+    public static function configHandle(array $settings, bool $isInit): void
     {
-        return self::pluginEscape(Common::url('Toolbar/code/' . $name, Options::alloc()->pluginUrl) . '?v=' . self::VERSION);
-    }
-
-    public static function pluginHeader(string $header, Archive $archive): void
-    {
-        if (!self::pluginVisible($archive)) return;
-        echo '<link rel="stylesheet" href="' . self::pluginAsset('toolbar.css') . '">';
-    }
-
-    public static function pluginFooter(Archive $archive): void
-    {
-        if (!self::pluginVisible($archive)) return;
-        $user = User::alloc();
-        $options = Options::alloc();
-        $links = [[_t('管理后台'), _t('后台'), $options->adminUrl(null, true)]];
-        if ($user->pass('contributor', true)) {
-            $links[] = [_t('撰写文章'), _t('撰写'), $options->adminUrl('write-post.php', true)];
+        if (!$isInit) {
+            if (!Request::getInstance()->isPost()) self::pluginReturn('设置只能通过表单保存。', 'error');
+            $settings['plugin_captcha_scenes'] ??= [];
+            $settings['plugin_captcha_types'] ??= [];
         }
-        $editUrl = '';
-        $editLabel = '';
-        $isPage = $archive->is('page');
-        if (($isPage || $archive->is('post')) && (int) $archive->cid > 0
-            && $user->pass($isPage ? 'editor' : 'contributor', true) && $archive->allow('edit')) {
-            $editUrl = $options->adminUrl(($isPage ? 'write-page.php' : 'write-post.php') . '?cid=' . (int) $archive->cid, true);
-            $editLabel = $isPage ? _t('编辑页面') : _t('编辑文章');
+        $next = self::pluginNormalize($settings);
+        if ($isInit) {
+            Edit::configPlugin('TypechoPro', $next);
+            return;
         }
-        $account = (string) ($user->screenName ?: $user->name);
-        $escape = static fn (string $value): string => self::pluginEscape($value);
-        ?>
-        <div class="typecho-toolbar-root" data-typecho-toolbar>
-            <nav class="typecho-toolbar-bar" aria-label="<?php echo $escape(_t('站点管理')); ?>" data-typecho-toolbar-bar>
-                <div class="typecho-toolbar-inner">
-                    <div class="typecho-toolbar-actions">
-                    <?php foreach ($links as [$label, $compact, $url]): ?>
-                        <a href="<?php echo $escape($url); ?>" aria-label="<?php echo $escape($label); ?>">
-                            <span class="typecho-toolbar-full"><?php echo $escape($label); ?></span>
-                            <span class="typecho-toolbar-compact"><?php echo $escape($compact); ?></span>
-                        </a>
-                    <?php endforeach; ?>
-                    <?php if ($editUrl !== ''): ?>
-                        <a href="<?php echo $escape($editUrl); ?>" aria-label="<?php echo $escape($editLabel); ?>" data-typecho-toolbar-edit>
-                            <span class="typecho-toolbar-full"><?php echo $escape($editLabel); ?></span>
-                            <span class="typecho-toolbar-compact"><?php echo $escape(_t('编辑')); ?></span>
-                        </a>
-                    <?php endif; ?>
-                    </div>
-                    <div class="typecho-toolbar-account">
-                        <a class="typecho-toolbar-profile" href="<?php echo $escape((string) $options->profileUrl); ?>" title="<?php echo $escape($account); ?>">
-                            <span class="typecho-toolbar-full"><?php echo $escape($account); ?></span>
-                            <span class="typecho-toolbar-compact"><?php echo $escape(_t('账户')); ?></span>
-                        </a>
-                        <a href="<?php echo $escape((string) $options->logoutUrl); ?>"><?php echo $escape(_t('退出')); ?></a>
-                    </div>
-                </div>
-            </nav>
-            <?php if ($editUrl !== ''): ?>
-            <dialog class="typecho-toolbar-editor" id="typecho-toolbar-editor" data-typecho-toolbar-editor aria-labelledby="typecho-toolbar-editor-title" aria-describedby="typecho-toolbar-editor-help">
-                <div class="typecho-toolbar-editor-header">
-                    <div class="typecho-toolbar-editor-heading">
-                        <h2 id="typecho-toolbar-editor-title"><?php echo $escape($editLabel); ?></h2>
-                        <p id="typecho-toolbar-editor-help"><?php echo $escape(_t('关闭后保留编辑状态；保存后点击“刷新预览”。')); ?></p>
-                    </div>
-                    <div class="typecho-toolbar-editor-actions">
-                        <a href="<?php echo $escape($editUrl); ?>" target="_blank" rel="noopener noreferrer"><?php echo $escape(_t('新窗口打开')); ?></a>
-                        <button type="button" data-typecho-toolbar-refresh><?php echo $escape(_t('刷新预览')); ?></button>
-                        <button type="button" data-typecho-toolbar-close autofocus><?php echo $escape(_t('关闭')); ?></button>
-                    </div>
-                </div>
-                <div class="typecho-toolbar-editor-body" data-typecho-toolbar-frame>
-                    <p class="typecho-toolbar-editor-status" data-typecho-toolbar-status role="status" hidden><?php echo $escape(_t('正在加载后台编辑器…')); ?></p>
-                </div>
-            </dialog>
-            <?php endif; ?>
-        </div>
-        <script src="<?php echo self::pluginAsset('toolbar.js'); ?>" defer></script>
-        <?php
+
+        $enabled = $next['plugin_captcha'] === '1';
+        $login = in_array('login', $next['plugin_captcha_scenes'], true);
+        $actions = Options::alloc()->actionTable;
+        $claimed = ActionRoutes::pluginClaim($actions, $enabled, $login);
+        if ($enabled && !$next['plugin_captcha_scenes']) self::pluginReturn('开启验证码前，请至少选择一个使用场景。原设置未变更。', 'error');
+        if ($enabled && !$next['plugin_captcha_types']) self::pluginReturn('开启验证码前，请至少选择一种题型。原设置未变更。', 'error');
+        if ($claimed === null) self::pluginReturn('验证码所需的路由已被其他插件占用。请先解除冲突，原设置未变更。', 'error');
+        if ($enabled && !self::pluginSessionReady()) self::pluginReturn('PHP Session 不可写，未启用验证码。请检查服务器配置后再试。', 'error');
+
+        // Claim new routes before making settings effective; release unused routes after saving.
+        if ($claimed !== $actions) Helper::setOption('actionTable', $claimed);
+        Edit::configPlugin('TypechoPro', $next);
+        $released = ActionRoutes::pluginRelease($claimed, $enabled, $login);
+        if ($released !== $claimed) Helper::setOption('actionTable', $released);
+        self::pluginReturn('设置已保存。', 'success');
+    }
+
+    private static function pluginSessionReady(): bool
+    {
+        if (!function_exists('session_start') || !function_exists('session_write_close')) return false;
+        $paths = explode(';', session_save_path());
+        if (ini_get('session.save_handler') === 'files' && !is_writable(end($paths) ?: sys_get_temp_dir())) return false;
+        $started = session_status() !== PHP_SESSION_ACTIVE;
+        try {
+            Challenge::pluginStart(str_starts_with((string) Options::alloc()->rootUrl, 'https://'));
+            return !$started || session_write_close();
+        } catch (\Throwable $error) {
+            return false;
+        }
+    }
+
+    private static function pluginReturn(string $message, string $type): void
+    {
+        Notice::alloc()->set($message, $type);
+        $response = new WidgetResponse(Request::getInstance(), Response::getInstance());
+        $response->redirect(Options::alloc()->adminUrl('options-plugin.php?config=TypechoPro', true));
     }
 }

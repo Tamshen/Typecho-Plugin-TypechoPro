@@ -2,7 +2,7 @@
 // Offline updater tests, using real Typecho metadata parsing and disposable plugin directories.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-use function TypechoPlugin\Toolbar\{pluginUpdateBlockReason, pluginUpdateExtract, pluginUpdateInstall,
+use function TypechoPlugin\TypechoPro\{pluginUpdateBlockReason, pluginUpdateExtract, pluginUpdateInstall,
     pluginUpdateIssueTicket, pluginUpdateLatest, pluginUpdateLocalVersion, pluginUpdateParseManifest, pluginUpdateParseTag, pluginUpdateReadTicket,
     pluginUpdateRemoveJob, pluginUpdateSwap, pluginUpdateValidate, pluginUpdateWithin, pluginUpdateWorkspace};
 
@@ -29,9 +29,9 @@ function pluginUpdateReject(callable $test, string $expected): void
 }
 
 $source = dirname(__DIR__, 2);
-$base = sys_get_temp_dir() . '/toolbar-test-' . bin2hex(random_bytes(8));
+$base = sys_get_temp_dir() . '/typecho-pro-test-' . bin2hex(random_bytes(8));
 $site = $base . '/site';
-$root = $site . '/usr/plugins/Toolbar';
+$root = $site . '/usr/plugins/TypechoPro';
 pluginUpdateAssert(mkdir($base, 0700) && mkdir($root . '/code', 0755, true), 'Create isolated site');
 define('__TYPECHO_ROOT_DIR__', realpath($site));
 $_SERVER['DOCUMENT_ROOT'] = __TYPECHO_ROOT_DIR__;
@@ -45,14 +45,15 @@ function pluginUpdatePackage(string $target, string $source, string $version): v
 {
     $zip = new ZipArchive();
     pluginUpdateAssert($zip->open($target, ZipArchive::CREATE | ZipArchive::EXCL) === true, 'Create fixture ZIP');
-    $files = ['Plugin.php', 'code/toolbar.css', 'code/toolbar.js', 'code/update.php', 'code/update-admin.php', 'code/update-admin.js'];
-    foreach ($files as $relative) {
+    // Build the fixture from the same allowlist the release workflow packages.
+    foreach (require $source . '/code/release-files.php' as $relative) {
         $data = file_get_contents($source . '/' . $relative);
+        pluginUpdateAssert(is_string($data) && $data !== '', 'Read ' . $relative);
         if ($relative === 'Plugin.php') {
             $data = preg_replace('/@version [\d.]+/', '@version ' . $version, $data);
             $data = preg_replace("/VERSION = '[\d.]+'/", "VERSION = '$version'", $data);
         }
-        pluginUpdateAssert($zip->addFromString('Toolbar/' . $relative, $data), 'Include ' . $relative);
+        pluginUpdateAssert($zip->addFromString('TypechoPro/' . $relative, $data), 'Include ' . $relative);
     }
     pluginUpdateAssert($zip->close(), 'Close fixture ZIP');
 }
@@ -63,12 +64,12 @@ try {
     file_put_contents($root . '/Plugin.php', "<?php\n/**\n * @version 2.0.0\n */\n");
     file_put_contents($root . '/obsolete.txt', 'previous installed file');
     $digest = hash_file('sha256', $archive);
-    $releaseBase = 'https://github.com/Tamshen/typecho-plugin-toolbar/releases';
+    $releaseBase = 'https://github.com/Tamshen/Typecho-Plugin-TypechoPro/releases';
     $open = static function (string $url) use ($releaseBase): array {
         pluginUpdateAssert($url === $releaseBase . '/latest', 'Use the ordinary GitHub releases link');
         return [fopen('php://memory', 'rb'), 302, $releaseBase . '/tag/v2.0.1'];
     };
-    $manifest = ['version' => '2.0.1', 'file' => 'Toolbar-2.0.1.zip', 'sha256' => $digest];
+    $manifest = ['version' => '2.0.1', 'file' => 'TypechoPro-2.0.1.zip', 'sha256' => $digest];
     $release = pluginUpdateLatest($open, static function (string $url, $dst, int $limit, bool $allowMissing) use ($releaseBase, $manifest): bool {
         pluginUpdateAssert($url === $releaseBase . '/download/v2.0.1/update.json', 'Pin the manifest to the resolved tag');
         pluginUpdateAssert($allowMissing && $limit === 4096, 'Expect bounded optional manifest');
@@ -78,8 +79,11 @@ try {
     pluginUpdateAssert($release === ['version' => '2.0.1', 'tag' => 'v2.0.1', 'digest' => $digest], 'Pin the matching release asset');
     $missing = pluginUpdateLatest($open, static fn () => false);
     pluginUpdateAssert($missing === ['version' => '2.0.1', 'tag' => 'v2.0.1', 'digest' => null], 'Detect version even without a manifest');
+    pluginUpdateAssert(pluginUpdateParseTag('https://github.com/tamshen/typecho-plugin-typechopro/releases/tag/v2.0.1') === 'v2.0.1',
+        'Accept GitHub-normalized repository casing only for the canonical path');
     pluginUpdateReject(static fn () => pluginUpdateParseTag($releaseBase . '/tag/v2.0.1-beta'), '正式发行');
     pluginUpdateReject(static fn () => pluginUpdateParseTag('https://example.invalid/releases/tag/v2.0.1'), '正式发行');
+    pluginUpdateReject(static fn () => pluginUpdateParseTag($releaseBase . '-fork/tag/v2.0.1'), '正式发行');
     pluginUpdateReject(static fn () => pluginUpdateParseTag($releaseBase), '暂无可用');
     pluginUpdateReject(static fn () => pluginUpdateParseManifest('v2.0.2', json_encode($manifest)), 'update.json');
     pluginUpdateReject(static fn () => pluginUpdateParseManifest('v2.0.1', json_encode(array_replace($manifest, ['file' => 'other.zip']))), 'update.json');
@@ -92,7 +96,7 @@ try {
 
     $fetch = static function (string $url, $dst, int $limit) use ($archive): void {
         pluginUpdateAssert(filesize($archive) < $limit, 'Expect bounded asset download');
-        pluginUpdateAssert($url === 'https://github.com/Tamshen/typecho-plugin-toolbar/releases/download/v2.0.1/Toolbar-2.0.1.zip', 'Never use metadata-provided URL');
+        pluginUpdateAssert($url === 'https://github.com/Tamshen/Typecho-Plugin-TypechoPro/releases/download/v2.0.1/TypechoPro-2.0.1.zip', 'Never use metadata-provided URL');
         fwrite($dst, file_get_contents($archive));
     };
     mkdir($root . '/.git');
@@ -134,7 +138,7 @@ try {
     pluginUpdateReject(static fn () => pluginUpdateInstall($root, $release, $interrupted), 'fixture download interrupted');
     pluginUpdateAssert(ignore_user_abort() === $abortMode && glob($work . '/job-*') === [], 'Interrupted download restores request mode and clears staging');
 
-    foreach (['Toolbar/code/tests/dev.php', 'Toolbar/.git/config', 'Toolbar/code/../outside.php'] as $name) {
+    foreach (['TypechoPro/code/tests/dev.php', 'TypechoPro/.git/config', 'TypechoPro/code/../outside.php'] as $name) {
         $bad = $base . '/invalid.zip';
         $zip = new ZipArchive();
         $zip->open($bad, ZipArchive::CREATE | ZipArchive::OVERWRITE);
@@ -146,14 +150,14 @@ try {
     copy($archive, $bad);
     $zip = new ZipArchive();
     pluginUpdateAssert($zip->open($bad) === true, 'Open a disposable ZIP for an invalid trailing entry');
-    $zip->addFromString('Toolbar/docs/not-runtime.txt', 'development-only file');
+    $zip->addFromString('TypechoPro/docs/not-runtime.txt', 'development-only file');
     $zip->close();
     $invalidRelease = array_replace($release, ['digest' => hash_file('sha256', $bad)]);
     $badFetch = static function (string $url, $stream) use ($bad): void { fwrite($stream, file_get_contents($bad)); };
     pluginUpdateReject(static fn () => pluginUpdateInstall($root, $invalidRelease, $badFetch), '无效或重复');
     pluginUpdateAssert(pluginUpdateLocalVersion($root) === '2.0.0' && is_file($root . '/obsolete.txt') && glob($work . '/job-*') === [], 'Partial extraction only touched disposable staging');
     pluginUpdateExtract($archive, $root . '/fixture-stage');
-    pluginUpdateReject(static fn () => pluginUpdateSwap($root, $root . '/fixture-stage/Toolbar', $base . '/rollback', '2.0.1'), '已恢复原版本');
+    pluginUpdateReject(static fn () => pluginUpdateSwap($root, $root . '/fixture-stage/TypechoPro', $base . '/rollback', '2.0.1'), '已恢复原版本');
     pluginUpdateAssert(pluginUpdateLocalVersion($root) === '2.0.0', 'Failed swap restores the previous version');
     pluginUpdateInstall($root, $release, $fetch);
     pluginUpdateValidate($root, '2.0.1');
@@ -164,7 +168,7 @@ try {
 
     if (isset($argv[2])) {
         pluginUpdateExtract($argv[2], $base . '/package');
-        $package = $base . '/package/Toolbar';
+        $package = $base . '/package/TypechoPro';
         $version = pluginUpdateLocalVersion($package);
         pluginUpdateAssert($version !== null, 'Release ZIP contains a stable plugin version');
         pluginUpdateValidate($package, $version);

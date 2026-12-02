@@ -1,5 +1,5 @@
 <?php
-namespace TypechoPlugin\Toolbar;
+namespace TypechoPlugin\TypechoPro;
 
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
@@ -9,7 +9,7 @@ use Throwable;
 use ZipArchive;
 if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 
-const PLUGIN_UPDATE_REPOSITORY = 'Tamshen/typecho-plugin-toolbar';
+const PLUGIN_UPDATE_REPOSITORY = 'Tamshen/Typecho-Plugin-TypechoPro';
 const PLUGIN_UPDATE_MAX_ZIP = 24 * 1024 * 1024;
 const PLUGIN_UPDATE_MAX_EXTRACTED = 64 * 1024 * 1024;
 
@@ -111,11 +111,12 @@ function pluginUpdateFetch(string $url, $destination, int $limit, bool $allowMis
 function pluginUpdateParseTag(string $location): string
 {
     $base = 'https://github.com/' . PLUGIN_UPDATE_REPOSITORY . '/releases';
-    if ($location === $base || $location === $base . '/') {
+    // GitHub 可能按仓库的实际大小写重定向；只对仓库路径段忽略大小写，不扩大允许的仓库。
+    if (strcasecmp($location, $base) === 0 || strcasecmp($location, $base . '/') === 0) {
         throw new RuntimeException('GitHub 暂无可用的正式发行版。');
     }
     $prefix = $base . '/tag/';
-    $tag = str_starts_with($location, $prefix) ? substr($location, strlen($prefix)) : '';
+    $tag = strncasecmp($location, $prefix, strlen($prefix)) === 0 ? substr($location, strlen($prefix)) : '';
     if (pluginUpdateVersion($tag) === null) {
         throw new RuntimeException('GitHub 返回的正式发行版地址或版本号无效。');
     }
@@ -127,7 +128,7 @@ function pluginUpdateParseManifest(string $tag, string $body): array
     $version = pluginUpdateVersion($tag);
     $manifest = json_decode($body, true, 8);
     if ($version === null || !is_array($manifest) || ($manifest['version'] ?? null) !== $version
-        || ($manifest['file'] ?? null) !== 'Toolbar-' . $version . '.zip'
+        || ($manifest['file'] ?? null) !== 'TypechoPro-' . $version . '.zip'
         || !is_string($manifest['sha256'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/i', $manifest['sha256'])) {
         throw new RuntimeException('update.json 的版本、安装包文件名或 SHA-256 无效。');
     }
@@ -198,7 +199,7 @@ function pluginUpdateBlockReason(string $root): ?string
 {
     clearstatcache(true);
     $realRoot = realpath($root);
-    if (basename($root) !== 'Toolbar' || is_link($root) || $realRoot !== $root || $realRoot !== dirname(__DIR__)) {
+    if (basename($root) !== 'TypechoPro' || is_link($root) || $realRoot !== $root || $realRoot !== dirname(__DIR__)) {
         return '非标准安装目录或符号链接只支持检查版本，请手动更新。';
     }
     for ($dir = $realRoot; $dir !== dirname($dir); $dir = dirname($dir)) {
@@ -238,7 +239,7 @@ function pluginUpdateWorkspace(string $root, bool $create = true): string
     if ($public === false || $document === false || $site === false) {
         throw new RuntimeException('无法确认网站公开目录或插件文件系统。');
     }
-    $name = '.toolbar-update-' . substr(hash('sha256', $root), 0, 16);
+    $name = '.typecho-pro-update-' . substr(hash('sha256', $root), 0, 16);
     foreach (array_unique([dirname($document), dirname($public), sys_get_temp_dir()]) as $base) {
         $base = @realpath($base);
         if ($base === false) continue;
@@ -285,9 +286,9 @@ function pluginUpdateExtract(string $file, string $stage): void
             $name = $entry['name'];
             $directory = str_ends_with($name, '/');
             $path = $directory ? substr($name, 0, -1) : $name;
-            if (strlen($path) > 240 || !preg_match('~\AToolbar(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\z~', $path)
+            if (strlen($path) > 240 || !preg_match('~\ATypechoPro(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\z~', $path)
                 || preg_match('~/(?:docs|tests?)(?:/|$)~i', $path)
-                || (!$directory && $path === 'Toolbar') || isset($seen[strtolower($path)])) {
+                || (!$directory && $path === 'TypechoPro') || isset($seen[strtolower($path)])) {
                 throw new RuntimeException('插件发布包包含无效或重复的文件路径。');
             }
             $seen[strtolower($path)] = true;
@@ -333,15 +334,20 @@ function pluginUpdateExtract(string $file, string $stage): void
 
 function pluginUpdateValidate(string $root, string $version): void
 {
-    foreach (['Plugin.php', 'code/toolbar.css', 'code/toolbar.js',
-        'code/update.php', 'code/update-admin.php', 'code/update-admin.js'] as $relative) {
+    foreach ([
+        'Plugin.php', 'Action.php', 'code/settings.php', 'code/settings.css', 'code/settings.js', 'code/disable.php',
+        'code/captcha/Action.php', 'code/captcha/ActionRoutes.php', 'code/captcha/Module.php', 'code/captcha/Challenge.php',
+        'code/captcha/SvgImage.php', 'code/captcha/login.css', 'code/captcha/login.js',
+        'code/toolbar/Module.php', 'code/toolbar/toolbar.css', 'code/toolbar/toolbar.js',
+        'code/update.php', 'code/update-admin.php', 'code/update-admin.js'
+    ] as $relative) {
         $file = $root . '/' . $relative;
         if (is_link($file) || !is_file($file) || !is_readable($file) || filesize($file) === 0) {
             throw new RuntimeException('发布包缺少插件模板或已构建的前端资源。');
         }
     }
     $info = \Typecho\Plugin::parseInfo($root . '/Plugin.php');
-    if ($info['title'] !== 'Toolbar' || pluginUpdateVersion($info['version']) !== $version
+    if ($info['title'] !== 'TypechoPro' || pluginUpdateVersion($info['version']) !== $version
         || !$info['activate'] || !$info['deactivate'] || !$info['config']) {
         throw new RuntimeException('发布包插件名称或版本与 GitHub 发行版不一致。');
     }
@@ -357,7 +363,7 @@ function pluginUpdateSwap(string $root, string $staged, string $backup, string $
         if ($settled) return;
         clearstatcache(true);
         if (!file_exists($root) && !is_link($root) && is_dir($backup) && !@rename($backup, $root)) {
-            error_log('Toolbar update shutdown recovery failed. Original directory: ' . $backup);
+            error_log('TypechoPro update shutdown recovery failed. Original directory: ' . $backup);
         }
     });
     if (!@rename($root, $backup)) {
@@ -372,7 +378,7 @@ function pluginUpdateSwap(string $root, string $staged, string $backup, string $
     } catch (Throwable $error) {
         clearstatcache(true);
         if ((is_dir($root) && !@rename($root, $staged)) || !@rename($backup, $root)) {
-            error_log('Toolbar update rollback failed. Original plugin backup: ' . $backup);
+            error_log('TypechoPro update rollback failed. Original plugin backup: ' . $backup);
             throw new RuntimeException('更新失败且未能自动回滚，请根据服务器日志手动恢复插件目录。', 0, $error);
         }
         $settled = true;
@@ -385,7 +391,7 @@ function pluginUpdateSwap(string $root, string $staged, string $backup, string $
                 if ($file->getExtension() === 'php') @opcache_invalidate($file->getPathname(), true);
             }
         } catch (Throwable $error) {
-            error_log('Toolbar update OPcache invalidation failed: ' . $error->getMessage());
+            error_log('TypechoPro update OPcache invalidation failed: ' . $error->getMessage());
         }
     }
 }
@@ -433,7 +439,7 @@ function pluginUpdateInstall(string $root, array $release, ?callable $fetch = nu
         if ($output === false) throw new RuntimeException('无法写入插件发布包。');
         try {
             $url = 'https://github.com/' . PLUGIN_UPDATE_REPOSITORY . '/releases/download/' . $release['tag']
-                . '/Toolbar-' . $version . '.zip';
+                . '/TypechoPro-' . $version . '.zip';
             $fetch($url, $output, PLUGIN_UPDATE_MAX_ZIP);
         } finally {
             fclose($output);
@@ -449,13 +455,13 @@ function pluginUpdateInstall(string $root, array $release, ?callable $fetch = nu
         if (pluginUpdateLocalVersion($root) !== $current) {
             throw new RuntimeException('插件版本在下载期间发生变化，未安装更新。');
         }
-        pluginUpdateSwap($root, $job . '/Toolbar', $work . '/backup-' . $current . '-'
+        pluginUpdateSwap($root, $job . '/TypechoPro', $work . '/backup-' . $current . '-'
             . gmdate('Ymd-His') . '-' . $suffix, $version);
     } finally {
         try {
             if ($job !== null) pluginUpdateRemoveJob($job);
         } catch (Throwable $error) {
-            error_log('Toolbar update temporary cleanup failed: ' . $error->getMessage());
+            error_log('TypechoPro update temporary cleanup failed: ' . $error->getMessage());
         } finally {
             fclose($lock);
             ignore_user_abort((bool) $previousAbort);

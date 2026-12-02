@@ -1,0 +1,18 @@
+.typecho-pro-settings {
+    --typecho-pro-line: #dfded9;
+    --typecho-pro-text: #51514d;
+    --typecho-pro-accent: #235471;
+}
+
+.typecho-pro-settings [hidden] { display: none; }
+.typecho-pro-settings .typecho-pro-intro { margin: 0 0 18px; color: var(--typecho-pro-text); }
+.typecho-pro-settings .typecho-pro-section { margin: 24px 0 12px; padding-top: 16px; border-top: 1px solid var(--typecho-pro-line); }
+.typecho-pro-settings .typecho-pro-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.typecho-pro-settings .typecho-pro-title h3 { margin: 0; font-size: 16px; line-height: 1.5; }
+.typecho-pro-settings .typecho-pro-section p { margin: 5px 0 0; max-width: 66ch; color: var(--typecho-pro-text); }
+.typecho-pro-settings .typecho-pro-status { color: var(--typecho-pro-text); font-size: 12px; }
+.typecho-pro-settings .typecho-pro-status[data-enabled="1"] { color: var(--typecho-pro-accent); font-weight: 600; }
+.typecho-pro-settings .typecho-pro-note { margin: 10px 0 14px; padding: 9px 12px; background: #fff6dd; color: #62451a; }
+.typecho-pro-settings :is(button, a, input, select):focus-visible { outline: 2px solid var(--typecho-pro-accent); outline-offset: 2px; }
+.typecho-pro-settings [data-plugin-update] button { margin-inline-end: 8px; }
+.typecho-pro-settings [data-plugin-update-status]:empty { display: none; }

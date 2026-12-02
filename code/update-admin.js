@@ -2,8 +2,7 @@
     'use strict';
     const panel = document.querySelector('[data-plugin-update]');
     if (!panel) return;
-    const submit = panel.closest('form')?.querySelector('.typecho-option-submit');
-    if (submit) submit.hidden = true; // Toolbar has no editable plugin settings.
+    // TypechoPro has editable settings, so the native save button must stay visible.
     if (!window.fetch || !window.URLSearchParams) return;
 
     const check = panel.querySelector('[data-plugin-update-check]');

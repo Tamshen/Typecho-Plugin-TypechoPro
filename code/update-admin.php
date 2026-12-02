@@ -1,5 +1,5 @@
 <?php
-namespace TypechoPlugin\Toolbar;
+namespace TypechoPlugin\TypechoPro;
 
 use RuntimeException;
 use Throwable;
@@ -18,23 +18,23 @@ require_once __DIR__ . '/update.php';
 
 function pluginUpdateTarget(): string
 {
-    return __TYPECHO_ROOT_DIR__ . __TYPECHO_PLUGIN_DIR__ . '/Toolbar';
+    return __TYPECHO_ROOT_DIR__ . __TYPECHO_PLUGIN_DIR__ . '/TypechoPro';
 }
 
 function pluginUpdateKey(): string
 {
     $user = User::alloc();
-    return hash_hmac('sha256', 'Toolbar:plugin_update_release:' . $user->uid . ':' . $user->authCode, (string) Options::alloc()->secret);
+    return hash_hmac('sha256', 'TypechoPro:plugin_update_release:' . $user->uid . ':' . $user->authCode, (string) Options::alloc()->secret);
 }
 
 function pluginUpdatePanel(Form $form, string $scriptUrl): void
 {
     $root = pluginUpdateTarget();
-    $endpoint = Security::alloc()->getIndex('/action/plugins-edit?config=Toolbar');
+    $endpoint = Security::alloc()->getIndex('/action/plugins-edit?config=TypechoPro');
     $current = pluginUpdateLocalVersion($root) ?? '无法识别';
     $blocked = pluginUpdateBlockReason($root);
     $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
-    $panel = new Layout('ul', ['class' => 'typecho-option']);
+    $panel = new Layout('ul', ['class' => 'typecho-option', 'data-typecho-pro-update-panel' => '']);
     $panel->html('<li data-plugin-update="' . $escape($endpoint) . '">'
         . '<strong class="typecho-label">插件在线更新</strong>'
         . '<p>当前版本：<span data-plugin-update-current>' . $escape($current) . '</span></p>'
@@ -87,7 +87,7 @@ function pluginUpdateHandle(string $operation): void
         $response->setStatus(400)->throwJson(['error' => $error->getMessage()]);
         return;
     } catch (Throwable $error) {
-        error_log('Toolbar update: ' . $error->getMessage());
+        error_log('TypechoPro update: ' . $error->getMessage());
         $response->setStatus(500)->throwJson(['error' => '更新操作失败，请查看服务器日志。']);
         return;
     }
